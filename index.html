@@ -2311,7 +2311,10 @@ function parseMarketEstimate(tc, pageWidth) {
     '유치원', '병원', '보건소', '센터', '지사', '사업소', '본부', '연구원', '진흥원', '재단'];
   const instTok = out.receiver.fields['주소'].split(/\s+/).reverse()
     .find(t => INST_KW.some(k => t.endsWith(k)));
-  out.receiver.name = instTok || '';
+  /* 기관명이 "(한국국제협력단)"처럼 괄호 안에 적힌 주소: 수신자(부서)와 다른 첫 괄호를 회사명으로 */
+  const paren = (out.receiver.fields['주소'].match(/\(([^()]+)\)/g) || [])
+    .map(s => s.slice(1, -1).trim()).find(s => s !== out.receiver.fields['수신자']);
+  out.receiver.name = paren || instTok || '';
 
   /* 공급자 (저장된 회사 정보가 있으면 이후 자동으로 덮어씀) */
   const cd = g1(R, /회사명\/대표\s*(.+)$/m);
@@ -2338,9 +2341,13 @@ function parseMarketEstimate(tc, pageWidth) {
     }
     const endY = endLine ? endLine.y : -Infinity;
     const rowLines = lines.filter(l => l.y < headerLine.y - 2 && l.y > endY + 2 && l.text !== '');
+    /* 제품명은 왼쪽 정렬 — 그 시작 x를 알려줘야 코드와 붙어 있거나(간격 6pt 미만)
+       짧게 꺾인 제품명 줄이 코드 칸으로 넘어가지 않는다 */
+    const nameIt = rowLines.flatMap(l => l.items).find(i => /[가-힣]/.test(i.s));
+    const colStarts = nameIt ? { 제품명: nameIt.x } : null;
     const rawRows = [];
     for (const ln of rowLines) {
-      const buckets = bucketByCols(ln, cols);
+      const buckets = bucketByCols(ln, cols, colStarts);
       const row = { 번호: '', 코드: '', 제품명: '', 단가: '', 수량: '', 합계: '' };
       for (const k of Object.keys(buckets)) row[k] = joinItems(buckets[k]);
       if (!(row.제품명 || row.단가 || row.합계)) continue;
@@ -2378,7 +2385,8 @@ function parseMarketEstimate(tc, pageWidth) {
     out.items.push({ 항목: '배송비', 설명: '', 단가: '₩' + ship[1], 수량: '1', 단위: '', 금액: '₩' + ship[1] });
 
   /* 견적금액 = VAT 포함 최종 금액 (총합계 = 최종) */
-  const tm = flat.match(/견적금액([\d,]+)원/);
+  /* 금액 칸이 좁아 "5,123,400 / 원" 두 줄로 꺾이면 금액이 '견적금액' 글자보다 윗줄에 놓인다 */
+  const tm = flat.match(/견적금액([\d,]+)원/) || flat.match(/([\d,]+)견적금액원/);
   if (tm) { out.summary.total = '₩' + tm[1]; out.summary.final = '₩' + tm[1]; }
 
   return out;
