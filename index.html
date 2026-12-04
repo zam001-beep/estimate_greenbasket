@@ -1206,6 +1206,18 @@
       <button class="ap-apply" onclick="applyAdjust()">적용</button>
     </div>
     <div class="ap-hint">현재 단가 기준으로 올리거나(+) 내립니다(-).<br>금액·합계·VAT가 자동으로 다시 계산됩니다.</div>
+    <div class="ap-title" style="margin-top:16px">최종 금액 절삭</div>
+    <div class="ap-row">
+      <select id="cutUnit" style="flex:1;font:inherit;font-size:13px;border:1px solid #d8dcd9;border-radius:6px;padding:7px 6px;">
+        <option value="1000">천원 미만 버림</option>
+        <option value="10000">만원 미만 버림</option>
+        <option value="100">백원 미만 버림</option>
+        <option value="10">십원 미만 버림</option>
+      </select>
+      <button class="ap-apply" onclick="applyCut(Number($id('cutUnit').value))">절삭</button>
+      <button class="ap-apply" style="background:#888" onclick="applyCut(0)">해제</button>
+    </div>
+    <div class="ap-hint">최종 금액의 끝자리를 버리고, 버린 금액을 "절삭 할인" 줄로 표시합니다.<br>항목을 고치면 절삭 금액도 다시 계산됩니다.</div>
   </div>
   <input type="file" id="pdfFile" accept="application/pdf">
   <input type="file" id="stampFile" accept="image/*">
@@ -3333,6 +3345,7 @@ function recalcTotals() {
 
 /* 불러온 문서의 합계 블록을 "총합계 = 최종 금액" 규칙으로 강제 정렬 */
 function normalizeSummary() {
+  cutUnit = 0;
   const total = numOf($id('sumTotal').textContent) || numOf($id('sumFinal').textContent);
   if (!total) return;
   const final = numOf($id('sumFinal').textContent);
@@ -3358,10 +3371,20 @@ function normalizeSummary() {
   /* 절삭 할인 문서 감지: 공급가액+VAT = 최종인데 총합계(항목 합)와 최종이 다른 구조
      (총합계 → 절삭 할인 → 공급가액 → +VAT → 최종)
      → 견적서 그대로 보존하고 절삭 할인 금액(공급가액 − 총합계)을 별도 줄로 표시 */
+  /* 이 앱에서 최종 금액을 절삭한 문서(VAT 포함가)를 다시 불러온 경우: 최종이 총합계보다 조금 작다.
+     shortcut: 10% 넘게 깎인 문서는 아래 VAT 별도 절삭 구조로 판별된다, 그런 문서가 생기면 기록에 방식을 저장할 것 */
+  if (final && final < total && final >= total * 0.9) {
+    cutIncl = true;
+    $id('sumCut').textContent = '-' + won(total - final);
+    updateCutRow();
+    recalcFromTotal(total);
+    return;
+  }
   const cutStyle = final && final !== total &&
     supply && vat && Math.abs(supply + vat - final) <= 2 &&
     Math.abs(supply * 0.1 - vat) < 2 && supply <= total && supply >= total * 0.8;
   if (cutStyle) {
+    cutIncl = false;
     const cut = supply - total;
     $id('sumCut').textContent = (cut < 0 ? '-' : '+') + won(Math.abs(cut));
     updateCutRow();
@@ -3380,19 +3403,38 @@ function updateCutRow() {
 
 /* 금액은 VAT 포함 → 최종 = 총합계, 공급가액·VAT는 역산.
    절삭 할인이 있는 문서는 견적서 구조 그대로: 공급가액 = 총합계 + 절삭, VAT = 공급가액×10%, 최종 = 공급가액+VAT */
+let cutIncl = false; /* true: VAT 포함가 문서의 최종 금액 절삭 (최종 = 총합계 + 절삭) */
+let cutUnit = 0;     /* 절삭 단위(원). 0이면 절삭 칸에 적힌 금액을 그대로 쓴다 */
+function applyCut(unit) {
+  if (!cutIncl && numOf($id('sumCut').textContent)) {
+    setStatus('err', '이 문서는 불러올 때부터 절삭 할인이 들어 있습니다. 합계의 "절삭 할인" 칸 금액을 직접 고쳐주세요.');
+    return;
+  }
+  cutIncl = true;
+  cutUnit = unit;
+  if (!unit) { $id('sumCut').textContent = ''; updateCutRow(); }
+  recalcFromTotal(numOf($id('sumTotal').textContent));
+  if (unit && !numOf($id('sumCut').textContent)) setStatus('ok', '버릴 끝자리가 없습니다.');
+}
 function recalcFromTotal(total) {
+  if (cutIncl && cutUnit) {
+    const c = total - Math.floor(total / cutUnit) * cutUnit;
+    $id('sumCut').textContent = c ? '-' + won(c) : '';
+    updateCutRow();
+  }
   const cut = numOf($id('sumCut').textContent);
-  if (cut) {
+  if (cut && !cutIncl) {
     const supply = total + cut;
     const vat = Math.round(supply * 0.1);
     $id('sumSupply').textContent = won(supply);
     $id('sumVat').textContent = won(vat);
     $id('sumFinal').textContent = won(supply + vat);
   } else {
-    const supply = Math.round(total / 1.1);
+    const final = total + cut;
+    const supply = Math.round(final / 1.1);
     $id('sumSupply').textContent = won(supply);
-    $id('sumVat').textContent = won(total - supply);
-    $id('sumFinal').textContent = won(total);
+    $id('sumVat').textContent = won(final - supply);
+    $id('sumFinal').textContent = won(final);
   }
   updateIlgum();
 }
@@ -3720,6 +3762,7 @@ function downloadExcel() {
 function sendToEstimate() {
   if (!lastCalc) { calcMsg('먼저 상품 정보를 입력해주세요.'); return; }
   buildItemRows(lastCalc.rows.map(r => [r.name, r.desc, won(r.unit), String(r.qty), r.unitName, won(r.amount)]));
+  cutUnit = 0;
   $id('sumCut').textContent = '';
   updateCutRow();
   $id('sumTotal').textContent = won(lastCalc.final);
@@ -3813,8 +3856,10 @@ window.addEventListener('DOMContentLoaded', () => {
   $id('sumTotal').addEventListener('input', () =>
     recalcFromTotal(numOf($id('sumTotal').textContent)));
   /* 절삭 할인 값을 직접 고치면 공급가액·VAT·최종이 따라옴 */
-  $id('sumCut').addEventListener('input', () =>
-    recalcFromTotal(numOf($id('sumTotal').textContent)));
+  $id('sumCut').addEventListener('input', () => {
+    cutUnit = 0;
+    recalcFromTotal(numOf($id('sumTotal').textContent));
+  });
   const loadId = params.get('load');
   if (loadId) {
     const rec = loadRecords().find(r => String(r.id) === loadId);
