@@ -2877,7 +2877,7 @@ function addPORow(values) {
   const del = document.createElement('button');
   del.type = 'button'; del.className = 'po-del'; del.textContent = '×'; del.title = '이 줄 삭제';
   del.contentEditable = 'false';
-  del.addEventListener('click', () => { tr.remove(); recalcPO(); });
+  del.addEventListener('click', () => removeRow(tr, recalcPO));
   tr.children[0].style.position = 'relative';
   tr.children[0].appendChild(del);
   $id('poBody').appendChild(tr);
@@ -3631,7 +3631,7 @@ function addCalcRow() {
     '<td><input type="number" min="0" placeholder="0"></td>' +
     '<td><button class="row-del" title="행 삭제">✕</button></td>';
   tr.querySelectorAll('input').forEach(el => el.addEventListener('input', calcAll));
-  tr.querySelector('.row-del').addEventListener('click', () => { tr.remove(); calcAll(); });
+  tr.querySelector('.row-del').addEventListener('click', () => removeRow(tr, calcAll));
   $id('calcBody').appendChild(tr);
 }
 
@@ -3743,6 +3743,24 @@ document.addEventListener('keydown', e => {
   document.execCommand('insertLineBreak');
 });
 
+/* ───────── 줄 삭제 되돌리기(Ctrl+Z) ─────────
+   브라우저의 Ctrl+Z는 글자 입력만 되돌리므로, 지운 줄은 따로 쌓아 두었다가 되살린다.
+   줄을 지운 뒤 글자를 입력하면 그때부터 Ctrl+Z는 다시 글자 되돌리기로 동작한다 */
+const rowUndo = [];
+function removeRow(tr, recalc) {
+  rowUndo.push({ tr, parent: tr.parentNode, next: tr.nextSibling, recalc });
+  tr.remove();
+  recalc();
+}
+document.addEventListener('input', () => { rowUndo.length = 0; });
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.code !== 'KeyZ' || !rowUndo.length) return;
+  e.preventDefault();
+  const u = rowUndo.pop();
+  u.parent.insertBefore(u.tr, u.next && u.next.parentNode === u.parent ? u.next : null);
+  u.recalc();
+});
+
 /* ───────── 견적항목 줄 삭제(×): 줄에 마우스를 올리면 왼쪽에 버튼 표시 ───────── */
 const rowDel = document.createElement('button');
 rowDel.type = 'button';
@@ -3765,10 +3783,9 @@ document.querySelector('table.items').addEventListener('mouseover', e => {
 document.querySelector('.sheet').addEventListener('mouseleave', () => rowDel.classList.remove('show'));
 rowDel.addEventListener('click', () => {
   if (!rowDelTarget) return;
-  rowDelTarget.remove();
+  removeRow(rowDelTarget, recalcTotals);
   rowDelTarget = null;
   rowDel.classList.remove('show');
-  recalcTotals();
 });
 
 window.addEventListener('DOMContentLoaded', () => {
