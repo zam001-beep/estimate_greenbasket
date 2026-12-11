@@ -418,6 +418,8 @@
     color: #bbb; font-size: 14px; cursor: pointer;
   }
   .h-del:hover { color: #e05a4e; }
+  .h-todoc { margin-left: 8px; border: 1px solid #2eb872; background: #fff; color: #279c61; border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+  .h-todoc:hover { background: #2eb872; color: #fff; }
   .h-empty { padding: 18px; color: #999; font-size: 13px; text-align: center; }
 
   /* ── 상단 로고 ── */
@@ -3374,6 +3376,17 @@ function renderHistoryPage() {
       localStorage.setItem(HKEY, JSON.stringify(loadRecords().filter(r => r.id !== rec.id)));
       renderHistoryPage();
     });
+    /* 발행했던 견적서를 그대로 거래명세서로 연다 (인쇄본 PDF를 다시 올릴 필요 없음) */
+    if (st.mode === 'est') {
+      const to = document.createElement('button');
+      to.className = 'h-todoc';
+      to.textContent = '거래명세서로 열기';
+      to.addEventListener('click', (e) => {
+        e.stopPropagation();
+        location.href = location.pathname + '?load=' + rec.id + '&as=doc';
+      });
+      sub.appendChild(to);
+    }
     div.append(main, sub, del);
     div.addEventListener('click', () => { location.href = location.pathname + '?load=' + rec.id; });
     el.appendChild(div);
@@ -3956,6 +3969,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const rec = loadRecords().find(r => String(r.id) === loadId);
     if (rec && rec.state.mode === 'po') { applyPOState(rec.state); showPO(); return; }
     if (rec) { applyState(rec.state); normalizeSummary(); docReady = true; }
+    if (rec && params.get('as') === 'doc') { setMode('doc'); setDateToday(); } /* 납품일자는 오늘 */
     showDoc();
     return;
   }
