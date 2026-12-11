@@ -2664,8 +2664,7 @@ function parseAdminOrder(tc, pageWidth) {
     if (!cols.some(c => c.name === '이미지')) cols.unshift({ name: '이미지', cx: 0 });
     cols.sort((a, b) => a.cx - b.cx);
     const endY = endLine ? endLine.y : -Infinity;
-    /* "* 본사 직송요청 완료" 같은 상태 메모 줄은 상품 정보가 아니므로 뺀다 */
-    const region = lines.filter(l => l.y < headerLine.y - 2 && l.y > endY + 2 && !/^\*/.test(l.text.trim()));
+    const region = lines.filter(l => l.y < headerLine.y - 2 && l.y > endY + 2);
     /* 각 상품의 기준선 = "합계: N 원" 이 있는 줄. 나머지 줄은 가장 가까운 기준선에 붙인다 */
     const anchors = region
       .filter(l => /합계\s*:\s*[\d,]+\s*원/.test(l.text))
@@ -2684,7 +2683,9 @@ function parseAdminOrder(tc, pageWidth) {
       for (const ln of a.lines) {
         const b = bucketByCols(ln, cols);
         const prod = b['제품명'] ? joinItems(b['제품명']) : '';
-        if (prod) {
+        /* "* 본사 직송요청 완료" 같은 상태 메모는 제품명이 아니다.
+           (메모와 "합계: N 원"이 같은 줄에 놓이는 화면이 있어 줄째로 버리면 안 된다) */
+        if (prod && !/^\*/.test(prod)) {
           if (!code && !nameParts.length && /^\d+(\s*\/\s*\d+)?$/.test(prod)) code = prod.replace(/\s+/g, '');
           else nameParts.push(prod);
         }
@@ -2733,7 +2734,7 @@ function parseAdminOrder(tc, pageWidth) {
     const parts = lines
       .filter(l => l.y < hiY - 2 && l.y > lowY + 2)
       .sort((a, b) => b.y - a.y)
-      .map(l => joinItems(l.items.filter(i => i.x > labX + 60)))
+      .map(l => joinItems(l.items.filter(i => i.x > labX + addrLn.items[0].w + 2))) /* 라벨 글자보다 오른쪽 = 값 칸 */
       .filter(t => t && !/^\d{5}$/.test(t));
     out.receiver.fields['주소'] = parts.join(' ').replace(/\s+/g, ' ').trim();
   }
