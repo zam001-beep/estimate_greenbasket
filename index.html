@@ -1221,7 +1221,7 @@
     </div>
     <div class="ap-hint">최종 금액의 끝자리를 버리고, 버린 금액을 "절삭 할인" 줄로 표시합니다.<br>항목을 고치면 절삭 금액도 다시 계산됩니다.</div>
   </div>
-  <input type="file" id="pdfFile" accept="application/pdf,.pdf,.xls,.xlsx">
+  <input type="file" id="pdfFile" accept="application/pdf,.pdf,.xls,.xlsx" multiple>
   <input type="file" id="stampFile" accept="image/*">
   <div class="tool-status" id="status"></div>
   <div class="adj-log" id="adjLog"></div>
@@ -1535,6 +1535,57 @@ async function loadXlsFile(file) {
   }
 }
 
+/* 견적 여러 건을 하나로 합친다: 수신자·일자·번호는 첫 문서 것, 품목은 순서대로 이어 붙이고
+   합계는 각 문서 최종 금액(VAT 포함)의 합. 품목 금액 합과 다르면 mismatch로 알려준다 */
+function mergeParsed(list) {
+  const out = JSON.parse(JSON.stringify(list.find(p => p.receiver.name) || list[0]));
+  out.items = list.flatMap(p => p.items);
+  out.notes = list.flatMap(p => p.notes || []);
+  const finals = list.reduce((a, p) => a + numOf(p.summary.final || p.summary.total || ''), 0);
+  const itemSum = out.items.reduce((a, r) => a + numOf(r.금액 || ''), 0);
+  out.summary = { total: won(finals), final: won(finals) };
+  out.mismatch = finals !== itemSum ? itemSum : null;
+  return out;
+}
+
+/* 파일 하나(PDF·엑셀) → 견적 내용. 읽을 수 없으면 Error */
+async function readEstimateFile(file) {
+  const data = await file.arrayBuffer();
+  if (/\.xlsx?$/i.test(file.name)) {
+    const wb = XLSX.read(data, { type: 'array' });
+    return parseMallXls(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }));
+  }
+  const { tc, pageWidth } = await collectAllPages(await pdfjsLib.getDocument({ data }).promise);
+  if (!tc.items.some(i => i.str.trim())) throw new Error('글자가 그림으로 저장된 PDF라 읽을 수 없습니다');
+  return parseAnyEstimate(tc, pageWidth);
+}
+
+/* 파일을 여러 개 올리면 하나의 문서로 합친다 (파일 이름 순서). 하나면 기존과 같다 */
+async function loadFiles(files) {
+  if (files.length < 2) return loadPdfFile(files[0]);
+  if (document.body.classList.contains('po-mode')) { setStatus('err', '발주서 화면에서는 파일을 하나만 올려주세요.'); return; }
+  if (!window.pdfjsLib || !window.XLSX) { setStatus('err', '파일 읽기 모듈을 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 페이지를 새로고침해주세요.'); return; }
+  setStatus('', `파일 ${files.length}개를 읽는 중입니다…`);
+  files.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  const list = [];
+  for (const f of files) {
+    let parsed = null, why = '견적서 양식을 인식하지 못했습니다';
+    try { parsed = await readEstimateFile(f); } catch (err) { console.error(err); why = err.message || String(err); }
+    if (!parsed || !parsed.items.length) {
+      /* 하나라도 빠지면 합계가 틀어지므로 합치지 않는다 */
+      setStatus('err', `"${esc(f.name)}" 파일을 읽지 못해 합치지 않았습니다.<br>(${esc(why)})`);
+      return;
+    }
+    list.push(parsed);
+  }
+  const merged = mergeParsed(list);
+  showParsed(merged);
+  if (merged.mismatch === null)
+    setStatus('ok', `파일 ${files.length}개를 하나로 합쳤습니다. 품목 ${merged.items.length}줄, 합계 ${merged.summary.final} (VAT 포함)`, true);
+  else
+    setStatus('err', `파일 ${files.length}개를 합쳤지만, 품목 금액의 합(${won(merged.mismatch)})이 각 문서 합계의 합(${merged.summary.final})과 다릅니다. 금액을 확인해 주세요.`);
+}
+
 async function loadPdfFile(file) {
   if (!file) return;
   if (/\.xlsx?$/i.test(file.name)) return loadXlsFile(file);
@@ -1572,9 +1623,9 @@ async function loadPdfFile(file) {
 }
 
 document.getElementById('pdfFile').addEventListener('change', (e) => {
-  const file = e.target.files[0];
+  const files = [...e.target.files];
   e.target.value = '';
-  loadPdfFile(file);
+  loadFiles(files);
 });
 
 /* 드래그 앤 드롭 — 드롭존은 물론, 문서 화면 위에 떨어뜨려도 교체된다 */
@@ -1607,9 +1658,9 @@ window.addEventListener('drop', (e) => {
   dropzoneEl.classList.remove('over');
   if (!docViewActive()) return;
   e.preventDefault();
-  const file = [...(e.dataTransfer.files || [])]
-    .find(f => f.type === 'application/pdf' || /\.(pdf|xlsx?)$/i.test(f.name));
-  if (file) loadPdfFile(file);
+  const files = [...(e.dataTransfer.files || [])]
+    .filter(f => f.type === 'application/pdf' || /\.(pdf|xlsx?)$/i.test(f.name));
+  if (files.length) loadFiles(files);
   else setStatus('err', 'PDF 또는 엑셀(xls·xlsx) 파일만 업로드할 수 있습니다.');
 });
 
@@ -2184,7 +2235,10 @@ function parseEstimate(tc, pageWidth) {
       if (!result.name && ln.y > firstLabelY) { result.name = ln.text; continue; }
       let best = null, bd = Infinity;
       for (const e of entries) { const d = Math.abs(e.y - ln.y); if (d < bd) { bd = d; best = e; } }
+      /* 맨 아래 라벨(주소)보다 더 아래 줄은 3줄 넘게 감긴 그 값의 나머지 */
+      const lastE = entries.length ? entries.reduce((a, b) => (b.y < a.y ? b : a)) : null;
       if (best && bd < 18) best.parts.push({ y: ln.y, text: ln.text });
+      else if (lastE && ln.y < lastE.y && lastE.y - ln.y < 40) lastE.parts.push({ y: ln.y, text: ln.text });
       else if (!result.name) result.name = ln.text;
     }
     for (const e of entries) {
@@ -2208,7 +2262,7 @@ function parseEstimate(tc, pageWidth) {
   const ecountLayout = supplierOnRight || /귀사의일익번창/.test(flat);
 
   if (headerLine) {
-    const cols = headerCols(headerLine, ['항목', '설명', '단가', '수량', '단위', '금액']);
+    const cols = headerCols(headerLine, ['상품코드', '항목', '설명', '단가', '수량', '단위', '금액']);
     const isHeaderLike = (l) => { const t = compact(l.text); return t.includes('항목') && t.includes('단가') && t.includes('금액'); };
     /* 여러 장으로 인쇄된 문서는 머리글이 장마다 반복되므로 항목 줄에서 뺀다 */
     const rowLines = lines.filter(l => l.y < headY - 2 && l.y > tableEndY + 2 && l.text !== '' && !isHeaderLike(l));
@@ -2268,10 +2322,12 @@ function parseEstimate(tc, pageWidth) {
       }
       for (const a of anchors) {
         a.frags.sort((p, q) => q.y - p.y);
-        const row = { 항목: '', 설명: '', 단가: '', 수량: '', 단위: '', 금액: '' };
+        const row = { 코드: '', 항목: '', 설명: '', 단가: '', 수량: '', 단위: '', 금액: '' };
         for (const f of a.frags) {
-          if (f.row.항목) row.항목 += (row.항목 ? ' ' : '') + f.row.항목;
+          /* 한글로 시작하는 다음 줄은 낱말 중간에서 꺾인 것으로 보고 붙여 잇는다 (녹색장터 파서와 같은 규칙) */
+          if (f.row.항목) row.항목 += (row.항목 && !/^[가-힣]/.test(f.row.항목) ? ' ' : '') + f.row.항목;
           if (f.row.설명) row.설명 += (row.설명 ? '\n' : '') + f.row.설명;
+          if (!row.코드 && f.row.상품코드) row.코드 = compact(f.row.상품코드);
           for (const k of ['단가', '수량', '단위', '금액'])
             if (!row[k] && f.row[k]) row[k] = f.row[k];
         }
@@ -2737,6 +2793,16 @@ function parseAdminOrder(tc, pageWidth) {
       .map(l => joinItems(l.items.filter(i => i.x > labX + addrLn.items[0].w + 2))) /* 라벨 글자보다 오른쪽 = 값 칸 */
       .filter(t => t && !/^\d{5}$/.test(t));
     out.receiver.fields['주소'] = parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  /* "상품가격 : N 원 + 기본배송비 : 3,000 원 - 적립금사용 : 3,000 원 = 결제하실 총액"
+     → 배송비·적립금 사용을 품목 줄로 추가. 둘이 같은 금액이면 서로 상쇄되므로 줄을 만들지 않는다 */
+  const extra = (re) => { const m = flat.match(re); return m ? numOf(m[1]) : 0; };
+  const ship = extra(/배송비\s*:\s*([\d,]+)\s*원/), pts = extra(/적립금\s*사용\s*:\s*([\d,]+)\s*원/);
+  const extraRow = (name, v) => out.items.push({ 항목: name, 코드: '', 설명: '', 단가: v, 수량: '1', 단위: '', 금액: v });
+  if (ship !== pts) {
+    if (ship > 0) extraRow('배송비', '₩' + ship.toLocaleString('ko-KR'));
+    if (pts > 0) extraRow('적립금 사용', '-₩' + pts.toLocaleString('ko-KR'));
   }
 
   /* 결제 총액 (VAT 포함) = 총합계 = 최종 */
