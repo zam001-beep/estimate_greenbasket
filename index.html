@@ -2865,8 +2865,8 @@ function applyParsed(p) {
     for (const r of p.items) {
       const tr = document.createElement('tr');
       const cells = [
-        ['ctr col-code', r.코드], ['item-name', r.항목], ['', r.설명], ['num', r.단가],
-        ['num', r.수량], ['ctr', r.단위], ['amount', r.금액],
+        ['ctr col-code', r.코드], ['item-name', r.항목], ['', r.설명], ['num', fmtWon(r.단가)],
+        ['num', r.수량], ['ctr', r.단위], ['amount', fmtWon(r.금액)],
       ];
       for (const [cls, val] of cells) {
         const td = document.createElement('td');
@@ -3481,6 +3481,8 @@ document.getElementById('stampFile').addEventListener('change', (e) => {
 /* ───────── 가격 일괄 % 조정 ───────── */
 const numOf = (s) => { const t = String(s).replace(/[^\d.-]/g, ''); return t ? parseFloat(t) : 0; };
 const won = (n) => '₩' + Math.round(n).toLocaleString('ko-KR');
+/* 단가·금액 표기를 ₩21,200 꼴로 맞춘다 ("21,200", "₩45000" → "₩21,200", "₩45,000"). 숫자가 없으면 그대로 둔다 */
+const fmtWon = (t) => { const n = numOf(t); return /\d/.test(t || '') ? (n < 0 ? '-' : '') + won(Math.abs(n)) : (t || ''); };
 
 function togglePanel(id) {
   for (const p of ['adjustPanel', 'themePanel', 'backupPanel', 'cloudPanel']) {
@@ -4022,6 +4024,11 @@ window.addEventListener('DOMContentLoaded', () => {
       tr.children[6].textContent = won(unit * qty);
     }
     if (idx === 3 || idx === 4 || idx === 6) recalcTotals();
+  });
+  /* 단가·금액 칸을 고치고 빠져나오면 표기를 ₩21,200 꼴로 맞춘다 */
+  $id('itemsBody').addEventListener('focusout', e => {
+    const td = e.target.closest('td');
+    if (td && [3, 6].includes([...td.parentElement.children].indexOf(td))) td.textContent = fmtWon(td.textContent);
   });
   /* 총합계를 직접 수정하면 공급가액·VAT·최종이 따라옴 */
   $id('sumTotal').addEventListener('input', () =>
